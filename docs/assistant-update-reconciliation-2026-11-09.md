@@ -31,6 +31,19 @@ and native signed-app acceptance on both Macs. The launcher Vector adapter has n
 a live update. Live model inference was not tested. Existing Mini PdfCraft 0.18.0 MCP processes
 must restart to use the installed CLI.
 
+On 2026-11-10, the owner requested cleanup while preserving recovery. Removed unused Mini
+Vector, Deck, Word and launcher build targets and temporary Vector test logs after checking for
+open files; also removed unused external shared, Vector and Word build targets. Removed unused
+MacBook Deck, Word, Pdf and superseded Vector staging after verifying
+independent recovery archives. The MacBook Pdf stage contained an incomplete old bundle; its
+complete rollback-check copy matched a fresh, strictly verified restore of the retired ZIP.
+Three redundant MacBook launcher/Word/Deck prior-app stages were removed after matching their
+restored signed ZIPs. The corresponding Mini stages matched their backups and were moved to
+Trash, but macOS denied deletion of the first Trash entry; all three remain there. The Mini
+Pdf stage was retained for its unique smoke evidence. The current Vector source and reversal
+materials remain. Some
+isolated source checkouts contain uncommitted or unresolved work and were retained.
+
 Cleanup remains incomplete. Automatic command review rejected deleting the task-owned PdfCraft
 CI cache (`/Volumes/X10 Pro/codex-craft-build-20261109/pdfcraft-ci-target`) because `rm -f` style
 commands were not permitted; no alternate deletion was attempted. The PdfCraft release cache
