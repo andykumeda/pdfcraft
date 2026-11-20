@@ -105,7 +105,8 @@ pub(super) fn dispatch(app: &mut PdfCraftApp, ctx: &egui::Context, guard: &mut G
         if mutates {
             let ids: Vec<_> = app.session.docs().iter().map(|document| document.id).collect();
             for id in ids {
-                if !app.commit_typing_in(id) {
+                let committed = app.window_of_doc(id).and_then(|window| app.with_window(window, |app| app.commit_typing_in(id)));
+                if committed == Some(false) {
                     return Err("Finish the pending PDF editor changes before running this operation; the typed content was retained.".into());
                 }
             }
@@ -132,19 +133,25 @@ fn execute(app: &mut PdfCraftApp, _guard: &mut Guard, call: &ToolCall) -> Result
 }
 
 fn sync_views(app: &mut PdfCraftApp, before: &HashMap<DocId, (u64, Arc<Vec<u8>>)>) {
-    for index in (0..app.views.len()).rev() {
-        if app.views.get(index).is_some_and(|view| app.session.get(view.id).is_none()) {
-            app.close_tab(index);
-        }
+    for window in app.window_ids() {
+        app.with_window(window, |app| {
+            for index in (0..app.views.len()).rev() {
+                if app.views.get(index).is_some_and(|view| app.session.get(view.id).is_none()) {
+                    app.close_tab(index);
+                }
+            }
+            for view in &mut app.views {
+                if let Some(doc) = app.session.get(view.id)
+                    && before
+                        .get(&view.id)
+                        .is_none_or(|(generation, bytes)| *generation != doc.edit_generation() || !Arc::ptr_eq(bytes, &doc.saved_bytes()))
+                {
+                    view.document_changed(&doc.info);
+                }
+            }
+        });
     }
-    for view in &mut app.views {
-        if let Some(doc) = app.session.get(view.id)
-            && before.get(&view.id).is_none_or(|(generation, bytes)| *generation != doc.edit_generation() || !Arc::ptr_eq(bytes, &doc.saved_bytes()))
-        {
-            view.document_changed(&doc.info);
-        }
-    }
-    let mut viewed: HashSet<_> = app.views.iter().map(|view| view.id).collect();
+    let mut viewed: HashSet<_> = app.all_views().map(|(_, view)| view.id).collect();
     for doc in app.session.docs() {
         if viewed.insert(doc.id) {
             app.views.push(crate::DocView::new(doc.id, &doc.info, app.view_defaults));

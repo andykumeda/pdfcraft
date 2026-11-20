@@ -226,7 +226,9 @@ const SIGN: &[&str] = &[
     "sign.validate",
     "sign.panel",
 ];
-const WINDOW: &[&str] = &["view.next_tab", "view.previous_tab"];
+/// The tab commands, then the several-windows ones (M14), which only a desktop build has.
+const WINDOW: &[&str] = &["view.next_tab", "view.previous_tab", SEP, "window.move_tab_new", "window.merge_all", "window.close"];
+const WINDOW_TABS: usize = 2;
 const HELP: &[&str] =
     &["help.shortcuts", SEP, "help.app_page", "help.github", "help.website", "help.discord", SEP, "help.check_updates", SEP, "help.about"];
 
@@ -339,7 +341,7 @@ impl PdfCraftApp {
                 .collect(),
         )];
         sign.extend(list(SIGN, &mut used));
-        let window = list(WINDOW, &mut used);
+        let window = list(if Self::windows_supported() { WINDOW } else { &WINDOW[..WINDOW_TABS] }, &mut used);
         let help = list(HELP, &mut used);
         let mut view = vec![
             Node::submenu(tl!("Zoom"), list(ZOOM, &mut used)),
@@ -598,7 +600,11 @@ impl PdfCraftApp {
             .gate(gate)
             .label(&translate)
             .english(&english)
-            .id(egui::Id::unique("pdfcraft-menu-bar"))
+            // Each window's bar its own (which menu is open, the keyboard's place in it).
+            .id(match self.current_window() {
+                crate::WindowId::ROOT => egui::Id::unique("pdfcraft-menu-bar"),
+                window => egui::Id::unique("pdfcraft-menu-bar").with(window),
+            })
             .shrink_to_fit(fit)
             .show(ui);
         for command in chosen {
@@ -680,6 +686,28 @@ mod tests {
 
     fn item<'b>(bar: &'b MenuBar, command: &CommandRef) -> &'b Item {
         bar.find(command).unwrap_or_else(|| panic!("{} is in the menus", command.key()))
+    }
+
+    #[test]
+    fn detached_workspace_has_the_same_menus_and_its_own_assistant_toggle() {
+        let (mut app, ctx) = app(&["left.pdf", "right.pdf"]);
+        let doc = app.views[1].id;
+        app.queue_window_op(crate::WindowOp::MoveTab { doc, from: crate::WindowId::ROOT, to: None, at: None });
+        app.apply_window_ops(&ctx);
+        let detached = app.window_of_doc(doc).unwrap();
+        assert_ne!(detached, crate::WindowId::ROOT);
+        let main = linux(&app, &ctx);
+        app.with_window(detached, |app| {
+            let child = linux(app, &ctx);
+            for id in ["file.open", "file.save", "edit.undo", "ui.assistant", "window.merge_all"] {
+                let command = CommandRef::new(id);
+                assert_eq!(item(&main, &command).label, item(&child, &command).label);
+            }
+            app.run_menu_command(&ctx, &CommandRef::new("ui.assistant"));
+            assert!(app.assistant.open);
+            assert_eq!(app.active_ids().unwrap().1, doc);
+        });
+        assert!(!app.assistant.open);
     }
 
     /// The bar's own overflow-menu sentinel is not rendered as typed: no font this app ships or

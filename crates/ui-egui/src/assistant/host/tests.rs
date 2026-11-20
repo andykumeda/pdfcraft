@@ -201,3 +201,21 @@ fn paragraph_listing_identity_survives_new_assistant_turns() {
     assert!(text.contains("Charlie paragraph, first row."));
     assert!(!text.contains("Must not overwrite Charlie"));
 }
+
+#[test]
+fn assistant_edits_refresh_the_detached_document_without_duplicating_its_tab() {
+    let mut app = PdfCraftApp::new();
+    let mut guard = Guard::new(&app, String::new(), Vec::new());
+    let root = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
+    let id = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
+    let doc = DocId(id);
+    app.queue_window_op(crate::WindowOp::MoveTab { doc, from: crate::WindowId::ROOT, to: None, at: None });
+    app.apply_window_ops(&egui::Context::default());
+    let window = app.window_of_doc(doc).unwrap();
+    assert_ne!(window, crate::WindowId::ROOT);
+    success(&mut app, &mut guard, "doc_set_info", json!({"doc":id,"key":"Title","value":"Detached edit"}));
+    assert_eq!(app.window_of_doc(doc), Some(window));
+    assert_eq!(app.all_views().filter(|(_, v)| v.id == doc).count(), 1);
+    assert_eq!(app.session.get(doc).unwrap().info.title.as_deref(), Some("Detached edit"));
+    assert_eq!(app.active_ids().unwrap().1, DocId(root));
+}

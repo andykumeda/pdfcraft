@@ -68,7 +68,7 @@ impl PdfCraftApp {
 pub(crate) fn owns_keyboard(app: &PdfCraftApp) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        app.assistant.remote.enabled && app.assistant.remote.owns_keyboard()
+        app.current_window() == app.focused_window() && app.assistant.remote.enabled && app.assistant.remote.owns_keyboard()
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -261,6 +261,11 @@ impl Default for Assistant {
 }
 
 pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    // The shared helper owns one native panel, hosted by the focused workspace.
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.assistant.remote.enabled && app.current_window() != app.focused_window() {
+        return;
+    }
     if app.assistant.open {
         egui::Panel::right("assistant_panel").default_size(360.0).size_range(280.0..=600.0).resizable(true).show(ui, |ui| {
             ui.horizontal(|ui| {

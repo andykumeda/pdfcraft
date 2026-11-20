@@ -1247,11 +1247,11 @@ title = "Multiple windows; drag a tab out into a window"
 area = "B"
 tier = "P1"
 milestone = "M14"
-status = "planned"
-commands = []
+status = "partial"
+commands = ["window.move_tab_new", "window.merge_all", "window.close"]
 tools = []
-evidence = []
-notes = ""
+evidence = ["crates/ui-egui/tests/it/window_control.rs::a_detached_window_can_be_captured_without_switching_documents", "crates/ui-egui/tests/it/windows.rs::dragging_a_tab_below_the_strip_opens_it_in_a_window_of_its_own", "crates/ui-egui/tests/it/windows.rs::a_tab_dropped_on_another_window_joins_its_strip_where_the_pointer_is", "crates/ui-egui/tests/it/windows.rs::escape_cancels_a_tab_drag_and_a_short_drag_only_reorders", "crates/ui-egui/tests/it/windows.rs::closing_a_window_with_unsaved_changes_asks_first", "crates/ui-egui/tests/it/windows.rs::quitting_asks_about_unsaved_documents_in_every_window", "crates/ui-egui/tests/it/windows.rs::the_window_commands_move_merge_and_close", "crates/ui-egui/src/windows.rs::a_tab_moves_into_a_new_window_and_back", "crates/ui-egui/src/windows.rs::closing_a_window_closes_its_documents_and_merging_brings_every_tab_home", "crates/ui-egui/src/windows.rs::each_window_keeps_its_own_panel_widths", "crates/ui-egui/src/windows.rs::a_tab_shown_in_both_panes_takes_its_document_to_the_new_window", "crates/ui-egui/src/windows.rs::a_tab_moved_into_a_split_window_joins_its_main_strip"]
+notes = "Desktop tabs drag into independent workspaces with the regular menus, toolbar, document tools, and Assistant. Each window owns its tabs, panels, mode, and dialogs; all windows use the same live document session and undo history. The native menu follows focus. The shared Assistant follows the focused workspace, with a separate visibility toggle for each window. The Window menu can merge tabs into the primary window. Closing a window prompts for its unsaved changes. The browser keeps one window; Wayland can move tabs between windows through the tab menu. The desktop control channel routes commands to the focused window and limits widget input to the primary window."
 
 [[feature]]
 id = "view.split-window"

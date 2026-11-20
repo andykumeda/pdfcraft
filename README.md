@@ -176,6 +176,8 @@ Open **Organize pages** to see every page at once:
 
 When open documents exceed the window width, scroll over the tab strip with the mouse wheel or trackpad, or use its horizontal scrollbar. Opening or switching to a document brings its tab into view.
 
+On desktop, drag a PDF tab away from the tab strip to open it in a separate PdfCraft workspace. The detached window has the regular menus, document tools, and Assistant. Drag the tab onto another PdfCraft window to move it there, or choose **Window ▸ Merge all windows** to bring every tab back to the main window.
+
 Unsaved documents carry a dot on their tab, and closing or quitting asks before anything is lost. Changes are autosaved every minute. If PdfCraft ever quits unexpectedly, it offers to recover your work the next time it opens. Encrypted documents stay encrypted on disk.
 
 </td>
