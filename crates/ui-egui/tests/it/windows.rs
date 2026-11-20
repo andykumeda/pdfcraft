@@ -290,3 +290,66 @@ fn a_file_picked_from_a_window_opens_there() {
     assert_eq!(names(h.state()), ["b.pdf"], "not in the main window");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn file_open_preference_is_saved_and_can_switch_between_windows_and_tabs() {
+    let mut h = harness(&["first.pdf"]);
+    h.state_mut().execute("app.preferences");
+    h.run_steps(3);
+    h.get_by_label("Open files in new windows").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Open files in new windows").click();
+    h.run_steps(2);
+    assert!(h.state().open_files_in_new_windows);
+    h.get_by_label("OK").click();
+    h.run_steps(2);
+
+    let open = |app: &mut PdfCraftApp, name: &str| app.open_bytes(name, None, PDF.to_vec()).unwrap();
+    open(h.state_mut(), "second.pdf");
+    let ctx = h.ctx.clone();
+    h.state_mut().apply_window_ops(&ctx);
+    assert_eq!(names(h.state()), ["first.pdf"]);
+    let second = second_window(&h);
+    assert_eq!(names_in(&mut h, second), ["second.pdf"]);
+
+    let mut restored = PdfCraftApp::new();
+    restored.restore(&h.state().persist());
+    assert!(restored.open_files_in_new_windows);
+    restored.set_option("open-files-in-new-windows", "false").unwrap();
+    h.state_mut().restore(&restored.persist());
+    assert!(!h.state().open_files_in_new_windows);
+    h.state_mut().with_window(second, |a| open(a, "third.pdf"));
+    h.state_mut().apply_window_ops(&ctx);
+    assert_eq!(h.state().window_count(), 2);
+    assert_eq!(names_in(&mut h, second), ["second.pdf", "third.pdf"]);
+}
+
+#[test]
+fn closing_the_main_window_keeps_the_other_window_and_its_unsaved_edits() {
+    let mut h = harness(&["first.pdf", "second.pdf"]);
+    let ctx = h.ctx.clone();
+    let (first, second) = (h.state().views[0].id, h.state().views[1].id);
+    h.state_mut().queue_window_op(WindowOp::MoveTab { doc: second, from: WindowId::ROOT, to: None, at: None });
+    h.state_mut().apply_window_ops(&ctx);
+    let survivor = second_window(&h);
+    for doc in [first, second] {
+        h.state_mut().session.apply(doc, pdfcraft_engine::Edit::InsertBlankPage { at: 0, width: 300.0, height: 400.0 }).unwrap();
+    }
+    h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
+    h.run_steps(1);
+    assert_eq!(h.state().close_request, Some(CloseRequest::Window));
+    assert_eq!(h.state().window_count(), 2);
+    h.state_mut().resolve_close(&ctx, None);
+    assert!(h.state().session.get(first).is_some_and(|d| d.dirty));
+    assert!(h.state_mut().execute("window.close"));
+    h.state_mut().resolve_close(&ctx, Some(false));
+    h.state_mut().apply_window_ops(&ctx);
+    assert!(h.state().session.get(first).is_none());
+    assert!(h.state().session.get(second).is_some_and(|d| d.dirty));
+    assert_eq!(h.state().window_count(), 1);
+    assert_eq!(h.state().focused_window(), survivor);
+    assert_eq!(names_in(&mut h, survivor), ["second.pdf"]);
+    assert!(!h.state_mut().request_quit(&ctx));
+    assert_eq!(h.state().close_request, Some(CloseRequest::Quit));
+    assert_eq!(names(h.state()), ["second.pdf"]);
+}

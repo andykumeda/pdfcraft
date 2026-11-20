@@ -97,6 +97,8 @@ impl PdfCraftApp {
         if let Some(r) = self.open_converted(name, &bytes) {
             if !activate {
                 self.active = active;
+            } else if r.is_ok() {
+                self.place_opened_file();
             }
             return r;
         }
@@ -237,6 +239,9 @@ impl PdfCraftApp {
             }
             open_worker::ResultKind::Conversion(bytes) => match self.open_converted(&pending.name, &bytes) {
                 Some(Ok(())) => {
+                    if pending.activate {
+                        self.place_opened_file();
+                    }
                     if let Some(command) = pending.then {
                         self.execute(command);
                     }
@@ -412,8 +417,19 @@ impl PdfCraftApp {
         if activate {
             let out = self.session.take_js_output(id);
             self.handle_js(id, out);
+            self.place_opened_file();
         }
         Ok(id)
+    }
+
+    fn place_opened_file(&mut self) {
+        if Self::windows_supported()
+            && self.open_files_in_new_windows
+            && (self.views.len() > 1 || self.current_window() == WindowId::ROOT && self.root_hidden)
+            && let Some((_, doc)) = self.active_ids()
+        {
+            self.queue_window_op(crate::WindowOp::OpenFile { doc, from: self.current_window() });
+        }
     }
 
     /// Edit ▸ Attach a file…: choose a file, then attach it to the active document and show

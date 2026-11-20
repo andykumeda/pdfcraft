@@ -465,6 +465,7 @@ fn app_creator<'a>(
         app.enable_desktop_theme();
         // The system's reopen-windows choice (macOS) starts the preference; a saved choice replaces it.
         app.reopen_last_session = reopen::system_default();
+        app.open_files_in_new_windows = true;
         if let Some(json) = cc.storage.and_then(|s| s.get_string("pdfcraft").or_else(|| s.get_string(LEGACY_STORAGE_KEY))) {
             app.restore(&json);
         }
@@ -492,9 +493,7 @@ fn app_creator<'a>(
         #[cfg(target_os = "macos")]
         {
             app.os_events = Some(apple_events.connect(&cc.egui_ctx));
-            // The native menu bar. Its Quit (⌘Q) closes the window rather than ending the process as
-            // winit's does (#1136), so `guard_quit` asks about unsaved changes, as for the close
-            // button.
+            // The native menu routes Quit (⌘Q) through the app’s unsaved-work flow.
             if !app.install_native_menu(&cc.egui_ctx) {
                 log::warn!("couldn't install the macOS menu bar; the menus stay in the window");
             }

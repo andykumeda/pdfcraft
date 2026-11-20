@@ -266,6 +266,11 @@ impl PdfCraftApp {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        if !self.allow_quit && self.current_window() == crate::WindowId::ROOT && !self.windows.is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.request_close_window();
+            return;
+        }
         // `any_unsaved_work` counts text typed into a field as an unsaved change.
         if !self.allow_quit && self.ocr_review_to_preserve().is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

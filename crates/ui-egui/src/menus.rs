@@ -320,6 +320,9 @@ impl PdfCraftApp {
                     _ => {}
                 }
             }
+            if Self::windows_supported() {
+                nodes.push(Item::new("app.quit", tl!("Quit PdfCraft")).role(ItemRole::Quit).into());
+            }
             nodes
         };
         // Edit ▸ Pages follows Select All.
@@ -484,7 +487,7 @@ impl PdfCraftApp {
         let doc = self.active_ids().and_then(|(_, id)| self.session.get(id));
         let enabled = text
             || match command.id.as_str() {
-                "ui.assistant" => true,
+                "ui.assistant" | "app.quit" => true,
                 NO_RECENT => false,
                 "file.open_recent" => index.is_none_or(|i| i < self.recent.len()),
                 "file.clear_recent" => !self.recent.is_empty(),
@@ -546,6 +549,9 @@ impl PdfCraftApp {
         };
         match command.id.as_str() {
             "ui.assistant" => self.assistant.open = !self.assistant.open,
+            "app.quit" => {
+                self.request_quit(ctx);
+            }
             "file.open_recent" if index.is_some() => {
                 if let Some(path) = index.and_then(|i| self.recent.get(i)).map(|r| r.path.clone()) {
                     self.open_recent(&path);
@@ -748,7 +754,10 @@ mod tests {
         for it in items {
             let id = it.command.id.as_str();
             assert!(
-                commands::command(id).is_some() || extra(id).is_some() || [PANEL, DOCUMENT].contains(&id) || Builtin::of(&it.command).is_some(),
+                commands::command(id).is_some()
+                    || extra(id).is_some()
+                    || [PANEL, DOCUMENT, "app.quit"].contains(&id)
+                    || Builtin::of(&it.command).is_some(),
                 "{id} runs something"
             );
         }

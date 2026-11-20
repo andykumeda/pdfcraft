@@ -412,6 +412,7 @@ pub struct PdfCraftApp {
     pub recent_limit: usize,
     /// Preferences: reopen the files that were open when PdfCraft last closed (#442).
     pub reopen_last_session: bool,
+    pub open_files_in_new_windows: bool,
     /// Restore last view settings when reopening documents (Preferences ▸ Documents and view;
     /// #1767): the page, zoom and page display a file was last shown with. On by default.
     pub restore_last_view: bool,
@@ -499,6 +500,7 @@ pub struct PdfCraftApp {
     focused_window: WindowId,
     next_window_id: u32,
     window_ops: Vec<WindowOp>,
+    root_hidden: bool,
     /// Where each window is on screen, for dragging tabs between windows.
     window_geometry: std::collections::HashMap<WindowId, windows::WindowGeometry>,
     /// The icon the extra windows open with (the main window's comes from the desktop app).

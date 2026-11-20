@@ -336,6 +336,8 @@ pub enum WindowOp {
     MoveTab { doc: DocId, from: WindowId, to: Option<(WindowId, Option<usize>)>, at: Option<Pos2> },
     /// Close the window and its tabs (its unsaved-changes questions have been answered).
     Close(WindowId),
+    /// Apply the file-opening preference after the new document is fully initialized.
+    OpenFile { doc: DocId, from: WindowId },
     /// Every tab back into the main window.
     MergeAll,
     /// Bring the window to the front.
@@ -585,7 +587,7 @@ impl PdfCraftApp {
 
     /// How many windows are open.
     pub fn window_count(&self) -> usize {
-        self.windows.len() + 1
+        self.windows.len() + usize::from(!self.root_hidden)
     }
 
     /// The window that has the keyboard focus (the main window until another one gets it).
@@ -606,6 +608,7 @@ impl PdfCraftApp {
         };
         self.window_ids()
             .into_iter()
+            .filter(|id| *id != WindowId::ROOT || !self.root_hidden)
             .map(|id| {
                 let title = if id == self.current_window {
                     name(&self.window_title)
@@ -660,6 +663,22 @@ impl PdfCraftApp {
             match op {
                 WindowOp::MoveTab { doc, from, to, at } => self.move_tab_to_window(doc, from, to, at),
                 WindowOp::Close(id) => self.close_window(id),
+                WindowOp::OpenFile { doc, from } => {
+                    // A follow-up command or a document script may have opened a dialog in
+                    // this workspace. Keep the document with that dialog until it closes.
+                    if self.with_window(from, |app| {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if app.pickers.pending() {
+                            return true;
+                        }
+                        app.modal_open()
+                    }) == Some(true)
+                    {
+                        self.window_ops.push(op);
+                        continue;
+                    }
+                    self.move_tab_to_window(doc, from, None, None);
+                }
                 WindowOp::MergeAll => {
                     self.merge_all_windows();
                 }
@@ -668,9 +687,9 @@ impl PdfCraftApp {
                     self.request_quit(ctx);
                 }
             }
+            ctx.request_repaint();
         }
         self.repair_windows();
-        ctx.request_repaint();
     }
 
     /// Whether the tab at `index` of the current window may leave it for a new window: any tab
@@ -692,8 +711,11 @@ impl PdfCraftApp {
         let (pos, size) = new_window_place(self.window_geometry.get(&from).filter(|g| g.known), at);
         let id = WindowId(self.next_window_id);
         self.next_window_id = self.next_window_id.saturating_add(1);
+        let pending_full_screen =
+            self.with_window(from, |app| if app.pending_full_screen == Some(view.id) { app.pending_full_screen.take() } else { None }).flatten();
         let state = WindowState {
             views: vec![view],
+            pending_full_screen,
             active: Some(0),
             mode,
             left,
@@ -776,21 +798,33 @@ impl PdfCraftApp {
         }
     }
 
-    /// Close window `id` with its tabs. The main window, and the window being drawn, cannot be
-    /// closed this way (the main window closes with the app, through `guard_quit`).
+    /// Close the selected workspace. eframe owns the root OS window for the app’s
+    /// lifetime, so hide it when the user closes it while another workspace is open.
     fn close_window(&mut self, id: WindowId) {
-        if id == WindowId::ROOT || id == self.current_window {
+        if id == self.current_window && id != WindowId::ROOT {
             return;
         }
         self.with_window(id, |a| {
             for i in (0..a.views.len()).rev() {
                 a.close_tab(i);
             }
+            if id == WindowId::ROOT {
+                a.submit_password(None);
+                a.swap_window(&mut WindowState::default());
+            }
         });
-        self.windows.retain(|w| w.id != id);
+        if id == WindowId::ROOT {
+            self.root_hidden = true;
+            if let Some(ctx) = &self.ctx {
+                ctx.send_viewport_cmd_to(id.viewport(), egui::ViewportCommand::Visible(false));
+            }
+        } else {
+            self.windows.retain(|w| w.id != id);
+        }
         self.window_geometry.remove(&id);
         if self.focused_window == id {
-            self.focused_window = WindowId::ROOT;
+            let next = if self.root_hidden { self.windows.first().map_or(WindowId::ROOT, |slot| slot.id) } else { WindowId::ROOT };
+            self.focus_window(next);
         }
     }
 
@@ -836,7 +870,7 @@ impl PdfCraftApp {
         if self.active.is_none() && !self.combine_showing() && first_merged < self.views.len() {
             self.active = Some(first_merged);
         }
-        self.focused_window = WindowId::ROOT;
+        self.focus_window(WindowId::ROOT);
         true
     }
 
@@ -846,15 +880,18 @@ impl PdfCraftApp {
             return;
         }
         self.focused_window = id;
+        let show_root = id == WindowId::ROOT && std::mem::take(&mut self.root_hidden);
         if let Some(ctx) = &self.ctx {
+            if show_root {
+                ctx.send_viewport_cmd_to(id.viewport(), egui::ViewportCommand::Visible(true));
+            }
             ctx.send_viewport_cmd_to(id.viewport(), egui::ViewportCommand::Focus);
         }
     }
 
-    /// Window ▸ Close window, from the current window: the main window's close is the app's
-    /// (with its quit guard); another window asks about its unsaved changes first.
+    /// Window ▸ Close window asks only about the current workspace’s unsaved changes.
     pub(crate) fn request_close_window(&mut self) {
-        if self.current_window == WindowId::ROOT {
+        if self.current_window == WindowId::ROOT && self.windows.is_empty() {
             if let Some(ctx) = &self.ctx {
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             }
@@ -896,8 +933,8 @@ impl PdfCraftApp {
         for id in empty {
             self.close_window(id);
         }
-        if !self.has_window(self.focused_window) {
-            self.focused_window = WindowId::ROOT;
+        if !self.has_window(self.focused_window) || self.root_hidden && self.windows.is_empty() {
+            self.focus_window(WindowId::ROOT);
         }
     }
 
@@ -905,6 +942,9 @@ impl PdfCraftApp {
     /// rect in the main window when it is drawn inside it (tests, and backends without
     /// several windows).
     pub(crate) fn track_window(&mut self, id: WindowId, ctx: &egui::Context, embedded: Option<Rect>) {
+        if id == WindowId::ROOT && self.root_hidden {
+            return;
+        }
         let (inner, outer, monitor, maximized, focused) = ctx.input(|i| {
             let v = i.viewport();
             let maximized = v.maximized.unwrap_or(false) || v.fullscreen.unwrap_or(false);

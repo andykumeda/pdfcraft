@@ -27,6 +27,9 @@ impl PdfCraftApp {
                 self.hotbar.full_side = value.parse().map_err(|_| "hotbar-full-side must be true or false")?;
             }
             ("hotbar-tools", _) => self.hotbar.set_tools(value)?,
+            ("open-files-in-new-windows", _) => {
+                self.open_files_in_new_windows = value.parse().map_err(|_| "open-files-in-new-windows must be true or false")?;
+            }
             ("hotbar-side", _) => self.hotbar.place(value)?,
             ("language", _) => {
                 let language = i18n::normalize_pref(value).ok_or_else(|| {
