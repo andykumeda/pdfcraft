@@ -110,6 +110,7 @@ pub fn ci(_: &[String]) -> anyhow::Result<()> {
     type Step = (&'static str, Box<dyn Fn() -> anyhow::Result<()>>);
     let steps: Vec<Step> = vec![
         ("fmt", Box::new(|| run_args(&["fmt", "--all", "--", "--check"]))),
+        ("pdf-deps", Box::new(|| crate::pdf_deps::run(&root()).map_err(anyhow::Error::msg))),
         ("clippy", Box::new(|| run_args(&["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]))),
         ("cli-no-default-features", Box::new(|| run_args(&["check", "-p", "pdfcraft-cli", "--no-default-features"]))),
         ("test", Box::new(|| test(&[]))),
@@ -141,6 +142,7 @@ pub fn i18n_report(args: &[String]) -> anyhow::Result<()> {
     const END: &str = "=== end of translation gaps ===";
     let scope: &[&str] = if args.iter().any(|a| a == "--workspace") { &["--workspace"] } else { &["-p", "pdfcraft-ui-egui"] };
     let mut c = cargo();
+    no_os_clipboard(&mut c);
     c.arg("test").args(scope).args(["--lib", "--quiet", "--", TEST, "--exact", "--nocapture"]).stderr(std::process::Stdio::inherit());
     eprintln!("$ cargo test {} --lib --quiet -- {TEST} --exact --nocapture", scope.join(" "));
     let out = match c.output() {
@@ -177,8 +179,16 @@ pub fn deny(_: &[String]) -> anyhow::Result<()> {
 
 fn run_args(args: &[&str]) -> anyhow::Result<()> {
     let mut c = cargo();
+    if matches!(args.first(), Some(&("test" | "nextest"))) {
+        no_os_clipboard(&mut c);
+    }
     c.args(args);
     run(c, &format!("cargo {}", args.join(" ")))
+}
+
+/// Test processes may use their fixtures but must never read or clear a user's clipboard.
+fn no_os_clipboard(cmd: &mut Command) {
+    cmd.env("PDFCRAFT_TEST_NO_OS_CLIPBOARD", "1");
 }
 
 pub fn corpus(args: &[String]) -> anyhow::Result<()> {
@@ -332,6 +342,8 @@ impl PrivateDir {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
         for attempt in 0..100u32 {
             let path = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}-{attempt}", std::process::id()));
+            // Only Unix sets a mode on the builder.
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

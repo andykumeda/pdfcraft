@@ -9,8 +9,16 @@ use std::sync::{Mutex, PoisonError};
 
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// Unit tests and the workspace test runner use their in-memory clipboard fixtures.
+/// Integration tests link the normal library, so their runner conveys the isolation
+/// explicitly. A test's native clipboard request then fails without opening a pasteboard.
+fn require_native_clipboard() -> Result<(), arboard::Error> {
+    if cfg!(test) || std::env::var_os("PDFCRAFT_TEST_NO_OS_CLIPBOARD").is_some() { Err(arboard::Error::ClipboardNotSupported) } else { Ok(()) }
+}
+
 /// Opens the system clipboard, runs `f` on it and closes it, with no other thread inside.
 pub(crate) fn with<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, arboard::Error> {
+    require_native_clipboard()?;
     let _turn = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     // Declared after the guard, so it's closed before the lock is released.
     let mut clipboard = arboard::Clipboard::new()?;
@@ -24,6 +32,7 @@ pub(crate) fn with_kept<T>(
     kept: &mut Option<arboard::Clipboard>,
     f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
 ) -> Result<T, arboard::Error> {
+    require_native_clipboard()?;
     let _turn = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let clipboard = match kept {
         Some(clipboard) => clipboard,
@@ -40,4 +49,12 @@ pub(crate) fn has_text() -> bool {
 /// The system clipboard as image paste sees it; text takes precedence over a cached image.
 pub(crate) fn for_image_paste() -> Option<crate::create_ui::Clip> {
     if has_text() { Some(crate::create_ui::Clip::Text(String::new())) } else { crate::create_ui::read_clipboard() }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unit_tests_do_not_open_the_native_clipboard() {
+        assert!(matches!(super::with(|_| panic!("test reached the native clipboard")), Err::<(), _>(arboard::Error::ClipboardNotSupported)));
+    }
 }

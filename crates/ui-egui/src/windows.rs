@@ -284,6 +284,8 @@ pub(crate) struct WindowGeometry {
     pub strip: Option<Rect>,
     /// Each document tab's rect, in the window's coordinates, in strip order.
     pub tabs: Vec<(DocId, Rect)>,
+    /// The tab strip reads from the right in mirrored chrome.
+    pub mirrored: bool,
     /// The window has the keyboard focus.
     pub focused: bool,
     /// Whether the app drew the window's frame when it was last synced (see `sync_window_frame`).
@@ -301,6 +303,7 @@ impl Default for WindowGeometry {
             maximized: false,
             strip: None,
             tabs: Vec::new(),
+            mirrored: false,
             focused: false,
             app_frame: None,
         }
@@ -985,10 +988,11 @@ impl PdfCraftApp {
     }
 
     /// The tab strip's place and its tabs' places in the current window, from the strip.
-    pub(crate) fn note_strip_geometry(&mut self, strip: Rect, tabs: Vec<(DocId, Rect)>) {
+    pub(crate) fn note_strip_geometry(&mut self, strip: Rect, tabs: Vec<(DocId, Rect)>, mirrored: bool) {
         let geometry = self.window_geometry.entry(self.current_window).or_default();
         geometry.strip = Some(strip);
         geometry.tabs = tabs;
+        geometry.mirrored = mirrored;
     }
 
     /// `local`, a position in the current window, on screen; `None` where the desktop keeps
@@ -1006,7 +1010,7 @@ impl PdfCraftApp {
     }
 
     /// Where a tab dropped at the screen position `screen` lands in window `target`: before the
-    /// first tab whose centre is right of the pointer when the pointer is in the strip, after
+    /// first tab beyond the pointer in reading order when the pointer is in the strip, after
     /// the last tab when it is elsewhere in the window.
     pub(crate) fn drop_index_in(&self, target: WindowId, screen: Pos2) -> Option<usize> {
         let geometry = self.window_geometry.get(&target)?;
@@ -1015,7 +1019,7 @@ impl PdfCraftApp {
         if !strip.contains(local) {
             return None;
         }
-        Some(geometry.tabs.iter().filter(|(_, r)| r.center().x < local.x).count())
+        Some(geometry.tabs.iter().filter(|(_, r)| if geometry.mirrored { r.center().x > local.x } else { r.center().x < local.x }).count())
     }
 
     /// The settings a window other than the main one opens with (`wanted` on its first show).
@@ -1245,6 +1249,25 @@ mod tests {
     }
 
     #[test]
+    fn opening_pdf_files_keeps_tabs_together_unless_separate_windows_is_selected() {
+        let mut app = app_with(&["first.pdf", "second.pdf"]);
+        let ctx = egui::Context::default();
+        app.apply_window_ops(&ctx);
+        assert_eq!(app.window_count(), 1);
+        assert_eq!(names(&app), ["first.pdf", "second.pdf"]);
+
+        app.open_files_in_new_windows = true;
+        app.open_bytes("third.pdf", None, PDF.to_vec()).unwrap();
+        let third = app.active_ids().unwrap().1;
+        app.apply_window_ops(&ctx);
+        assert_eq!(names(&app), ["first.pdf", "second.pdf"]);
+        let child = app.window_of_doc(third).unwrap();
+        assert_ne!(child, WindowId::ROOT);
+        assert_eq!(app.with_window(child, |a| names(a)), Some(vec!["third.pdf".to_owned()]));
+        assert_eq!(app.session.docs().len(), 3);
+    }
+
+    #[test]
     fn a_tab_moves_into_a_new_window_and_back() {
         let mut app = app_with(&["a.pdf", "b.pdf", "c.pdf"]);
         let ctx = egui::Context::default();
@@ -1414,6 +1437,9 @@ mod tests {
         assert_eq!(app.drop_index_in(second, Pos2::new(1260.0, 120.0)), Some(0));
         assert_eq!(app.drop_index_in(second, Pos2::new(1400.0, 120.0)), Some(1));
         assert_eq!(app.drop_index_in(second, Pos2::new(1400.0, 400.0)), None, "below the strip: after the last tab");
+        app.window_geometry.entry(second).and_modify(|geometry| geometry.mirrored = true);
+        assert_eq!(app.drop_index_in(second, Pos2::new(1260.0, 120.0)), Some(1), "mirror: left is after the existing tab");
+        assert_eq!(app.drop_index_in(second, Pos2::new(1400.0, 120.0)), Some(0), "mirror: right is before it");
         let unknown = WindowGeometry { rect: Rect::from_min_size(Pos2::ZERO, vec2(5000.0, 5000.0)), ..Default::default() };
         app.window_geometry.insert(WindowId(2), unknown);
         assert_eq!(app.window_under(Pos2::new(3000.0, 120.0), WindowId::ROOT), None, "a window of unknown place never matches");

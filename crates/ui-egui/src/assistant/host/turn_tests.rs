@@ -13,6 +13,7 @@ struct SyntheticProvider {
     choice: ModelChoice,
     responses: AtomicUsize,
     doc: u64,
+    compact: bool,
 }
 
 impl ChatProvider for SyntheticProvider {
@@ -20,7 +21,13 @@ impl ChatProvider for SyntheticProvider {
         cancel.check()?;
         assert_eq!(request.connection, &self.choice.connection, "every response must use the selected connection");
         assert_eq!(request.model, &self.choice.model, "every response must use the selected model");
-        assert!(request.tools.iter().all(|tool| tool.name != "control_app"), "one model calls the PDF tools directly");
+        if self.compact {
+            assert_eq!(request.tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(), ["craft_mcp"]);
+        } else {
+            assert_eq!(request.tools.len(), pdfcraft_automation::tools().len());
+            assert!(request.tools.iter().any(|tool| tool.name == "doc_set_info"));
+            assert!(request.tools.iter().all(|tool| tool.name != "control_app"), "one model calls the PDF tools directly");
+        }
         assert!(request.messages.first().unwrap().content.contains("untrusted data"));
         let step = self.responses.fetch_add(1, Ordering::SeqCst);
         if step > 0 {
@@ -43,6 +50,8 @@ impl ChatProvider for SyntheticProvider {
             3 => return Ok(Message::text(MessageRole::Assistant, "The synthetic title was edited and read back.")),
             _ => panic!("the synthetic provider was called beyond its expected sequence"),
         };
+        let (name, arguments) =
+            if self.compact { ("craft_mcp", json!({"operation":"call","name":name,"arguments":arguments})) } else { (name, arguments) };
         let mut answer = Message::text(MessageRole::Assistant, "");
         answer.tool_calls.push(ToolCall { id: format!("synthetic-{step}"), name: name.into(), arguments });
         Ok(answer)
@@ -55,6 +64,18 @@ impl ChatProvider for SyntheticProvider {
 
 #[test]
 fn one_selected_fake_provider_edits_the_live_document_through_the_full_tool_turn() {
+    // This case deliberately sends the full catalog in each request; allow enough context for
+    // the schemas as well as the conversation. The default-budget case below sends discovery only.
+    let config = RuntimeConfig { max_tools: pdfcraft_automation::tools().len(), max_context_bytes: 4 * 1024 * 1024, ..RuntimeConfig::default() };
+    assert_title_read_edit_read_and_undo(config, false);
+}
+
+#[test]
+fn default_assistant_budget_edits_and_verifies_using_catalog_discovery() {
+    assert_title_read_edit_read_and_undo(RuntimeConfig::default(), true);
+}
+
+fn assert_title_read_edit_read_and_undo(config: RuntimeConfig, compact: bool) {
     let mut app = PdfCraftApp::new();
     app.open_bytes("Synthetic.pdf", None, include_bytes!("../../../tests/data/form.pdf").to_vec()).unwrap();
     let id = app.active_ids().unwrap().1;
@@ -75,7 +96,7 @@ fn one_selected_fake_provider_edits_the_live_document_through_the_full_tool_turn
         target: guard.target(),
         chat: choice.clone(),
         control: choice.clone(),
-        config: RuntimeConfig { max_tools: pdfcraft_automation::tools().len(), ..RuntimeConfig::default() },
+        config,
     };
     let cancel = Cancellation::new();
     let worker_cancel = cancel.clone();
@@ -83,8 +104,8 @@ fn one_selected_fake_provider_edits_the_live_document_through_the_full_tool_turn
     let wake = ctx.clone();
     let (sender, calls) = mpsc::channel();
     let worker = std::thread::spawn(move || {
-        let provider = SyntheticProvider { choice, responses: AtomicUsize::new(0), doc: id.0 };
-        let mut host = McpHost::new(sender, worker_cancel.clone(), wake, Duration::from_secs(2), RuntimeConfig::default().max_context_bytes);
+        let provider = SyntheticProvider { choice, responses: AtomicUsize::new(0), doc: id.0, compact };
+        let mut host = McpHost::new(sender, worker_cancel.clone(), wake, Duration::from_secs(2), request.config.max_context_bytes);
         let mut routes = Vec::new();
         let result = run_turn(request, &provider, &mut host, &worker_cancel, |event| {
             if let TurnEvent::Routed { role, connection, model } = event {

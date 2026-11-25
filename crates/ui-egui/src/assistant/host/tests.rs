@@ -203,6 +203,24 @@ fn paragraph_listing_identity_survives_new_assistant_turns() {
 }
 
 #[test]
+fn assistant_turn_uses_the_active_document_in_the_window_it_started_in() {
+    let mut app = PdfCraftApp::new();
+    let mut guard = Guard::new(&app, String::new(), Vec::new());
+    let first = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
+    let second = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
+    let doc = DocId(second);
+    app.queue_window_op(crate::WindowOp::MoveTab { doc, from: crate::WindowId::ROOT, to: None, at: None });
+    app.apply_window_ops(&egui::Context::default());
+    let child = app.window_of_doc(doc).unwrap();
+    assert_ne!(child, crate::WindowId::ROOT);
+
+    let child_guard = app.with_window(child, |a| Guard::new(a, String::new(), Vec::new())).unwrap();
+    let root_guard = Guard::new(&app, String::new(), Vec::new());
+    assert_eq!(child_guard.target().id, second.to_string());
+    assert_eq!(root_guard.target().id, first.to_string());
+}
+
+#[test]
 fn assistant_edits_refresh_the_detached_document_without_duplicating_its_tab() {
     let mut app = PdfCraftApp::new();
     let mut guard = Guard::new(&app, String::new(), Vec::new());

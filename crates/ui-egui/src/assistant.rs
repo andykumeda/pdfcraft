@@ -1,6 +1,6 @@
 //! PdfCraft's small host adapter for the reusable Craft assistant.
 
-use craft_ui::assistant::{Action, State};
+use craft_assistant_ui::assistant::{Action, State};
 use serde_json::{Value, json};
 
 use crate::PdfCraftApp;
@@ -152,7 +152,7 @@ pub fn pane(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         configuration(app, ui);
     }
     let id = egui::Id::unique("assistant");
-    let actions = craft_ui::assistant::show(ui, id, &mut app.assistant.widget, |text| tl!(text).into());
+    let actions = craft_assistant_ui::assistant::show(ui, id, &mut app.assistant.widget, |text| tl!(text).into());
     apply_actions(app, actions);
 }
 
@@ -168,7 +168,7 @@ pub fn settings(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         return;
     }
     let id = egui::Id::unique("assistant_settings");
-    let actions = craft_ui::assistant::settings(ui, id, &mut app.assistant.widget.settings, |text| tl!(text).into());
+    let actions = craft_assistant_ui::assistant::settings(ui, id, &mut app.assistant.widget.settings, |text| tl!(text).into());
     apply_actions(app, actions);
     #[cfg(not(target_arch = "wasm32"))]
     configuration(app, ui);
