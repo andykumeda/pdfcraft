@@ -105,8 +105,7 @@ pub(super) fn dispatch(app: &mut PdfCraftApp, ctx: &egui::Context, guard: &mut G
         if mutates {
             let ids: Vec<_> = app.session.docs().iter().map(|document| document.id).collect();
             for id in ids {
-                let committed = app.window_of_doc(id).and_then(|window| app.with_window(window, |app| app.commit_typing_in(id)));
-                if committed == Some(false) {
+                if !app.commit_typing_in(ctx, id) {
                     return Err("Finish the pending PDF editor changes before running this operation; the typed content was retained.".into());
                 }
             }
@@ -115,46 +114,40 @@ pub(super) fn dispatch(app: &mut PdfCraftApp, ctx: &egui::Context, guard: &mut G
         if pending.cancel.is_cancelled() || Instant::now() >= pending.expires {
             return Err("the assistant action expired or was stopped".into());
         }
-        execute(app, guard, &pending.call)
+        execute(app, ctx, guard, &pending.call)
     })();
     let _ = pending.reply.send(result.map_err(AiError::invalid));
     ctx.request_repaint();
 }
 
-fn execute(app: &mut PdfCraftApp, _guard: &mut Guard, call: &ToolCall) -> Result<Value, String> {
+fn execute(app: &mut PdfCraftApp, ctx: &egui::Context, _guard: &mut Guard, call: &ToolCall) -> Result<Value, String> {
     let before: HashMap<_, _> = app.session.docs().iter().map(|doc| (doc.id, (doc.edit_generation(), doc.saved_bytes()))).collect();
     let request = json!({"jsonrpc":"2.0","id":call.id,"method":"tools/call","params":{"name":call.name,"arguments":call.arguments}});
     let reply = app.assistant.mcp.handle_on_session(&mut app.session, &request).ok_or("MCP did not answer the PDF request")?;
-    sync_views(app, &before);
+    sync_views(app, ctx, &before);
     if let Some(error) = reply.get("error") {
         return Err(error.to_string());
     }
     reply.get("result").cloned().ok_or_else(|| "MCP returned an invalid PDF tool response".into())
 }
 
-fn sync_views(app: &mut PdfCraftApp, before: &HashMap<DocId, (u64, Arc<Vec<u8>>)>) {
-    for window in app.window_ids() {
-        app.with_window(window, |app| {
-            for index in (0..app.views.len()).rev() {
-                if app.views.get(index).is_some_and(|view| app.session.get(view.id).is_none()) {
-                    app.close_tab(index);
-                }
-            }
-            for view in &mut app.views {
-                if let Some(doc) = app.session.get(view.id)
-                    && before
-                        .get(&view.id)
-                        .is_none_or(|(generation, bytes)| *generation != doc.edit_generation() || !Arc::ptr_eq(bytes, &doc.saved_bytes()))
-                {
-                    view.document_changed(&doc.info);
-                }
-            }
-        });
+fn sync_views(app: &mut PdfCraftApp, ctx: &egui::Context, before: &HashMap<DocId, (u64, Arc<Vec<u8>>)>) {
+    for index in (0..app.views.len()).rev() {
+        if app.views.get(index).is_some_and(|view| app.session.get(view.id).is_none()) {
+            app.close_tab(index);
+        }
     }
-    let mut viewed: HashSet<_> = app.all_views().map(|(_, view)| view.id).collect();
+    for view in &mut app.views {
+        if let Some(doc) = app.session.get(view.id)
+            && before.get(&view.id).is_none_or(|(generation, bytes)| *generation != doc.edit_generation() || !Arc::ptr_eq(bytes, &doc.saved_bytes()))
+        {
+            view.document_changed(ctx, &doc.info);
+        }
+    }
+    let mut viewed: HashSet<_> = app.views.iter().map(|view| view.id).collect();
     for doc in app.session.docs() {
         if viewed.insert(doc.id) {
-            app.views.push(crate::DocView::new(doc.id, &doc.info, app.view_defaults));
+            app.views.push(crate::DocView::new(doc.id, &doc.info, app.view_defaults, app.highlight_fields));
             app.active = app.views.len().checked_sub(1);
         }
     }

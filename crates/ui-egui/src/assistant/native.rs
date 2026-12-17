@@ -125,7 +125,7 @@ fn job(app: &mut PdfCraftApp, work: impl FnOnce(mpsc::Sender<Result<Update, Stri
     let (sender, receiver) = mpsc::channel();
     let cancel = Cancellation::new();
     let worker_cancel = cancel.clone();
-    let wake = app.ctx.clone();
+    let wake = app.assistant.ctx.clone();
     std::thread::Builder::new()
         .name("assistant-settings".into())
         .spawn(move || {
@@ -210,17 +210,7 @@ pub(super) fn action(app: &mut PdfCraftApp, requested: Action) -> Result<(), Str
         return Ok(());
     }
     if let Action::ChooseFiles = requested {
-        if app.pickers.pending() {
-            return Err("finish the open file chooser first".into());
-        }
-        let started = app.ask(crate::pickers::Ask::Files(rfd::AsyncFileDialog::new()), None, |app, paths| {
-            for path in paths {
-                if let Err(error) = add_file(app, path.to_string_lossy().into_owned()) {
-                    app.assistant.widget.error = Some(error);
-                }
-            }
-        });
-        return if started { Ok(()) } else { Err("could not open the file chooser".into()) };
+        return super::choose_files(app);
     }
     if let Action::Send(prompt) = requested {
         let result = app
@@ -278,7 +268,7 @@ fn send(app: &mut PdfCraftApp, root: PathBuf, prompt: String) -> Result<(), Stri
         return Err("wait for assistant settings to finish loading".into());
     }
     let app_id = app_id()?;
-    let wake = app.ctx.clone().ok_or("the assistant needs an active app window")?;
+    let wake = app.assistant.ctx.clone().ok_or("the assistant needs an active app window")?;
 
     let mut conversation = app.assistant.native.conversation.clone();
     let mut messages = conversation.as_ref().map(|c| c.messages.clone()).unwrap_or_default();
@@ -900,7 +890,7 @@ mod tests {
         save_connection(store, draft().prepare(&[]).unwrap(), secrets).unwrap().store.connections.remove(0)
     }
     fn app() -> PdfCraftApp {
-        PdfCraftApp::new()
+        PdfCraftApp::for_unit_tests()
     }
 
     #[test]

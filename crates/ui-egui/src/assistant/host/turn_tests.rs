@@ -76,8 +76,8 @@ fn default_assistant_budget_edits_and_verifies_using_catalog_discovery() {
 }
 
 fn assert_title_read_edit_read_and_undo(config: RuntimeConfig, compact: bool) {
-    let mut app = PdfCraftApp::new();
-    app.open_bytes("Synthetic.pdf", None, include_bytes!("../../../tests/data/form.pdf").to_vec()).unwrap();
+    let mut app = PdfCraftApp::for_unit_tests();
+    app.open_bytes(&egui::Context::default(), "Synthetic.pdf", None, include_bytes!("../../../tests/data/form.pdf").to_vec()).unwrap();
     let id = app.active_ids().unwrap().1;
     app.session.apply(id, pdfcraft_engine::Edit::SetInfo { key: "Title".into(), value: ORIGINAL.into() }).unwrap();
     let mut guard = Guard::new(&app, "Change only the title and verify it.".into(), vec![]);
