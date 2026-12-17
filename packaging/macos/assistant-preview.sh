@@ -40,6 +40,11 @@ fi
 if [[ "$BINARY_VERSION" != "pdfcraft $PREVIEW_VERSION (${BUILD_SHA:0:8})" ]]; then
   echo "error: supplied version/commit do not match binary --version: $BINARY_VERSION" >&2; exit 2;
 fi
+# The separate preview kept its own profile through PDFCRAFT_PROFILE_DIR, which the 0.23 settings store does not read:
+# a preview would open the standard profile. Only the standard, single-app bundle is built.
+if [[ "$STANDARD" != 1 ]]; then
+  echo "error: a separate preview has no profile of its own since 0.23; pass --standard" >&2; exit 2;
+fi
 case "$("$BINARY" --help)" in
   *--disable-updates*) ;;
   *) echo "error: binary must support --disable-updates for preview isolation" >&2; exit 2 ;;

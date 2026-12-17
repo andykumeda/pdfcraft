@@ -22,7 +22,7 @@ fn call(name: &str, arguments: Value) -> ToolCall {
 }
 
 fn success(app: &mut PdfCraftApp, guard: &mut Guard, name: &str, arguments: Value) -> Value {
-    let result = execute(app, guard, &call(name, arguments)).unwrap();
+    let result = execute(app, &egui::Context::default(), guard, &call(name, arguments)).unwrap();
     assert_eq!(result["isError"], false, "{result}");
     result.get("structuredContent").cloned().unwrap_or(result)
 }
@@ -47,7 +47,7 @@ fn full_catalog_matches_external_mcp_descriptors_including_metadata() {
 
 #[test]
 fn full_mcp_results_match_external_calls_including_png_and_engine_errors() {
-    let mut app = PdfCraftApp::new();
+    let mut app = PdfCraftApp::for_unit_tests();
     app.session = pdfcraft_engine::Session::new().with_clock(|| 1_700_000_000);
     let mut guard = Guard::new(&app, String::new(), Vec::new());
     let mut external = McpServer::new(Automation::new().with_clock(|| 1_700_000_000));
@@ -62,7 +62,7 @@ fn full_mcp_results_match_external_calls_including_png_and_engine_errors() {
     ] {
         let expected =
             external.handle(&json!({"jsonrpc":"2.0","id":"synthetic","method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
-        let actual = execute(&mut app, &mut guard, &call(name, arguments)).unwrap();
+        let actual = execute(&mut app, &egui::Context::default(), &mut guard, &call(name, arguments)).unwrap();
         assert_eq!(actual, expected["result"], "{name} differs from external MCP");
         if name == "page_render" {
             assert_eq!(actual["content"][0]["type"], "image");
@@ -76,7 +76,7 @@ fn full_mcp_results_match_external_calls_including_png_and_engine_errors() {
 
 #[test]
 fn explicit_document_ids_creation_background_edits_and_normal_undo_work() {
-    let mut app = PdfCraftApp::new();
+    let mut app = PdfCraftApp::for_unit_tests();
     let mut guard = Guard::new(&app, String::new(), Vec::new());
     let first = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
     let second = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
@@ -93,11 +93,11 @@ fn explicit_document_ids_creation_background_edits_and_normal_undo_work() {
 
 #[test]
 fn assistant_targets_explicit_documents_across_split_panes() {
-    let mut app = PdfCraftApp::new();
+    let mut app = PdfCraftApp::for_unit_tests();
     let mut guard = Guard::new(&app, String::new(), Vec::new());
     let first = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
     let second = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
-    app.split_tab(0, false);
+    app.split_tab(&egui::Context::default(), 0, false);
     assert_ne!(app.place_of(0), app.place_of(1));
     let active = app.active_ids().unwrap().1;
     guard = Guard::new(&app, String::new(), Vec::new());
@@ -115,7 +115,7 @@ fn normal_mcp_save_open_and_root_confinement_replace_side_panel_file_grants() {
     let root = directory.0.join("allowed");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(directory.0.join("outside.pdf"), b"synthetic outside file").unwrap();
-    let mut app = PdfCraftApp::new();
+    let mut app = PdfCraftApp::for_unit_tests();
     let mut guard = Guard::new(&app, String::new(), Vec::new());
     app.set_assistant_automation(Automation::new().with_root(&root).unwrap());
     let id = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].clone();
@@ -125,20 +125,20 @@ fn normal_mcp_save_open_and_root_confinement_replace_side_panel_file_grants() {
     assert_ne!(opened["doc"], id);
     assert_eq!(app.views.len(), 2);
     guard = Guard::new(&app, String::new(), Vec::new());
-    let outside = execute(&mut app, &mut guard, &call("doc_open", json!({"path":"../outside.pdf"}))).unwrap();
+    let outside = execute(&mut app, &egui::Context::default(), &mut guard, &call("doc_open", json!({"path":"../outside.pdf"}))).unwrap();
     assert_eq!(outside["isError"], true);
     assert_eq!(app.session.docs().len(), 2);
-    let dirty = execute(&mut app, &mut guard, &call("doc_close", json!({"doc":opened["doc"]}))).unwrap();
+    let dirty = execute(&mut app, &egui::Context::default(), &mut guard, &call("doc_close", json!({"doc":opened["doc"]}))).unwrap();
     assert_eq!(dirty["isError"], false, "opening a saved file is clean and closable");
     success(&mut app, &mut guard, "doc_set_info", json!({"doc":id,"key":"Title","value":"Unsaved"}));
-    let refused = execute(&mut app, &mut guard, &call("doc_close", json!({"doc":id}))).unwrap();
+    let refused = execute(&mut app, &egui::Context::default(), &mut guard, &call("doc_close", json!({"doc":id}))).unwrap();
     assert_eq!(refused["isError"], true);
     assert!(app.session.get(DocId(id.as_u64().unwrap())).is_some());
 }
 
 #[test]
 fn cancellation_prevents_queued_mcp_edits_without_replay() {
-    let mut app = PdfCraftApp::new();
+    let mut app = PdfCraftApp::for_unit_tests();
     let mut guard = Guard::new(&app, String::new(), Vec::new());
     let id = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].clone();
     let cancel = Cancellation::new();
@@ -183,8 +183,8 @@ fn paragraph_listing_identity_survives_new_assistant_turns() {
         bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
     }
     bytes.extend_from_slice(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-    let mut app = PdfCraftApp::new();
-    app.open_bytes("Synthetic paragraphs.pdf", None, bytes).unwrap();
+    let mut app = PdfCraftApp::for_unit_tests();
+    app.open_bytes(&egui::Context::default(), "Synthetic paragraphs.pdf", None, bytes).unwrap();
     let id = app.active_ids().unwrap().1;
     let mut guard = Guard::new(&app, String::new(), Vec::new());
     let listed = success(&mut app, &mut guard, "text_paragraphs", json!({"doc":id.0,"page":1}));
@@ -193,47 +193,15 @@ fn paragraph_listing_identity_survives_new_assistant_turns() {
     let edited = success(&mut app, &mut guard, "text_edit", json!({"doc":id.0,"page":1,"paragraph":1,"dy":-21.2}));
     assert_eq!(edited["stale_paragraphs"], json!([1, 2]));
     let mut next_turn = Guard::new(&app, String::new(), Vec::new());
-    let refused =
-        execute(&mut app, &mut next_turn, &call("text_edit", json!({"doc":id.0,"page":1,"paragraph":2,"text":"Must not overwrite Charlie"})))
-            .unwrap();
+    let refused = execute(
+        &mut app,
+        &egui::Context::default(),
+        &mut next_turn,
+        &call("text_edit", json!({"doc":id.0,"page":1,"paragraph":2,"text":"Must not overwrite Charlie"})),
+    )
+    .unwrap();
     assert_eq!(refused["isError"], true, "a new turn must retain MCP's stale-paragraph protection");
     let text = success(&mut app, &mut next_turn, "text_extract", json!({"doc":id.0})).to_string();
     assert!(text.contains("Charlie paragraph, first row."));
     assert!(!text.contains("Must not overwrite Charlie"));
-}
-
-#[test]
-fn assistant_turn_uses_the_active_document_in_the_window_it_started_in() {
-    let mut app = PdfCraftApp::new();
-    let mut guard = Guard::new(&app, String::new(), Vec::new());
-    let first = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
-    let second = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
-    let doc = DocId(second);
-    app.queue_window_op(crate::WindowOp::MoveTab { doc, from: crate::WindowId::ROOT, to: None, at: None });
-    app.apply_window_ops(&egui::Context::default());
-    let child = app.window_of_doc(doc).unwrap();
-    assert_ne!(child, crate::WindowId::ROOT);
-
-    let child_guard = app.with_window(child, |a| Guard::new(a, String::new(), Vec::new())).unwrap();
-    let root_guard = Guard::new(&app, String::new(), Vec::new());
-    assert_eq!(child_guard.target().id, second.to_string());
-    assert_eq!(root_guard.target().id, first.to_string());
-}
-
-#[test]
-fn assistant_edits_refresh_the_detached_document_without_duplicating_its_tab() {
-    let mut app = PdfCraftApp::new();
-    let mut guard = Guard::new(&app, String::new(), Vec::new());
-    let root = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
-    let id = success(&mut app, &mut guard, "doc_create", json!({"from":"blank"}))["doc"].as_u64().unwrap();
-    let doc = DocId(id);
-    app.queue_window_op(crate::WindowOp::MoveTab { doc, from: crate::WindowId::ROOT, to: None, at: None });
-    app.apply_window_ops(&egui::Context::default());
-    let window = app.window_of_doc(doc).unwrap();
-    assert_ne!(window, crate::WindowId::ROOT);
-    success(&mut app, &mut guard, "doc_set_info", json!({"doc":id,"key":"Title","value":"Detached edit"}));
-    assert_eq!(app.window_of_doc(doc), Some(window));
-    assert_eq!(app.all_views().filter(|(_, v)| v.id == doc).count(), 1);
-    assert_eq!(app.session.get(doc).unwrap().info.title.as_deref(), Some("Detached edit"));
-    assert_eq!(app.active_ids().unwrap().1, DocId(root));
 }

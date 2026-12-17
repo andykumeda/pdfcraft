@@ -121,12 +121,18 @@ pub fn ci(_: &[String]) -> anyhow::Result<()> {
         ("deny", Box::new(|| deny(&[]))),
         ("parity", Box::new(|| crate::parity::run(&[]))),
     ];
-    for (i, (name, f)) in steps.iter().enumerate() {
+    // Independent steps keep running after a failure, so one run reports every failing step.
+    let mut failed = Vec::new();
+    for (name, f) in &steps {
         eprintln!("\n=== ci: {name} ===");
         if let Err(e) = f() {
-            println!("\nCI: {} passed, FAILED at `{name}`: {e:#}", i);
-            bail!("ci failed at `{name}`");
+            println!("\nCI: `{name}` FAILED: {e:#}");
+            failed.push(*name);
         }
+    }
+    if !failed.is_empty() {
+        println!("\nCI: {} of {} steps passed, FAILED: {}", steps.len() - failed.len(), steps.len(), failed.join(", "));
+        bail!("ci failed at {}", failed.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "));
     }
     println!("\nCI: all {} steps passed", steps.len());
     Ok(())
@@ -142,7 +148,6 @@ pub fn i18n_report(args: &[String]) -> anyhow::Result<()> {
     const END: &str = "=== end of translation gaps ===";
     let scope: &[&str] = if args.iter().any(|a| a == "--workspace") { &["--workspace"] } else { &["-p", "pdfcraft-ui-egui"] };
     let mut c = cargo();
-    no_os_clipboard(&mut c);
     c.arg("test").args(scope).args(["--lib", "--quiet", "--", TEST, "--exact", "--nocapture"]).stderr(std::process::Stdio::inherit());
     eprintln!("$ cargo test {} --lib --quiet -- {TEST} --exact --nocapture", scope.join(" "));
     let out = match c.output() {
@@ -179,16 +184,8 @@ pub fn deny(_: &[String]) -> anyhow::Result<()> {
 
 fn run_args(args: &[&str]) -> anyhow::Result<()> {
     let mut c = cargo();
-    if matches!(args.first(), Some(&("test" | "nextest"))) {
-        no_os_clipboard(&mut c);
-    }
     c.args(args);
     run(c, &format!("cargo {}", args.join(" ")))
-}
-
-/// Test processes may use their fixtures but must never read or clear a user's clipboard.
-fn no_os_clipboard(cmd: &mut Command) {
-    cmd.env("PDFCRAFT_TEST_NO_OS_CLIPBOARD", "1");
 }
 
 pub fn corpus(args: &[String]) -> anyhow::Result<()> {

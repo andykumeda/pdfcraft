@@ -88,6 +88,14 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui, settings: bool) {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         controller.show(ui);
+        // The framework gives a text field's chords (Select all, Copy, Paste, Undo) to the field only when the focused
+        // widget keeps egui's text state. The helper draws the panel, so its field has none of its own here.
+        if controller.owns_keyboard()
+            && let Some(id) = ui.memory(|memory| memory.focused())
+            && egui::text_edit::TextEditState::load(ui.ctx(), id).is_none()
+        {
+            egui::text_edit::TextEditState::default().store(ui.ctx(), id);
+        }
     }
 }
 
@@ -102,7 +110,7 @@ pub(super) fn action(app: &mut PdfCraftApp, action: Action) -> Result<(), String
             }
             result
         }
-        Action::ChooseFiles => choose_files(app),
+        Action::ChooseFiles => super::choose_files(app),
         action => {
             let controller = app.assistant.remote.controller.as_mut().ok_or("The shared assistant is unavailable")?;
             match action {
@@ -128,7 +136,7 @@ fn begin(app: &mut PdfCraftApp, prompt: String, files: Vec<String>) -> Result<()
         return Err("Give a nonempty prompt and at most 32 exact file paths.".into());
     }
 
-    let wake = app.ctx.clone().ok_or("The assistant needs an active app window")?;
+    let wake = app.assistant.ctx.clone().ok_or("The assistant needs an active app window")?;
     let guard = Guard::new(app, prompt.clone(), files.clone());
     let target = guard.target();
     let proxy = Proxy::spawn(target.clone(), wake.clone(), |sender, cancel, wake, config| {
@@ -187,7 +195,7 @@ pub(super) fn poll(app: &mut PdfCraftApp, ctx: &egui::Context) {
                 }
             }
             Request::ChooseFiles => {
-                if let Err(error) = choose_files(app) {
+                if let Err(error) = super::choose_files(app) {
                     app.assistant.widget.error = Some(error);
                 }
             }
@@ -310,20 +318,6 @@ pub(super) fn poll(app: &mut PdfCraftApp, ctx: &egui::Context) {
     }
 }
 
-fn choose_files(app: &mut PdfCraftApp) -> Result<(), String> {
-    if app.pickers.pending() {
-        return Err("Finish the open file chooser first.".into());
-    }
-    let started = app.ask(crate::pickers::Ask::Files(rfd::AsyncFileDialog::new()), None, |app, paths| {
-        for path in paths {
-            if let Err(error) = action(app, Action::AddFile(path.to_string_lossy().into_owned())) {
-                app.assistant.widget.error = Some(error);
-            }
-        }
-    });
-    if started { Ok(()) } else { Err("Could not open the file chooser.".into()) }
-}
-
 pub(super) fn update_status(app: &PdfCraftApp) -> serde_json::Value {
     app.assistant.remote.controller.as_ref().map(Controller::update_status).unwrap_or_else(|| json!({"ready":false,"version":null}))
 }
@@ -336,7 +330,7 @@ pub(super) fn service_command(app: &mut PdfCraftApp, name: &str) -> Result<serde
     if name == "ui.assistant.updateStatus" {
         return Ok(update_status(app));
     }
-    let ctx = app.ctx.clone().ok_or("The assistant needs an active app window")?;
+    let ctx = app.assistant.ctx.clone().ok_or("The assistant needs an active app window")?;
     if name == "ui.assistant.reloadComponent" && (app.assistant.remote.turn.is_some() || app.assistant.remote.dispatching) {
         return Err("Finish or stop the current assistant turn before reloading its component.".into());
     }
@@ -358,7 +352,7 @@ mod tests {
     use super::*;
     #[test]
     fn helper_grant_removal_replaces_old_automation_grants_without_starting_a_process() {
-        let mut app = PdfCraftApp::new();
+        let mut app = PdfCraftApp::for_unit_tests();
         app.assistant.remote.enabled = true;
         ensure_loaded(&mut app);
         app.assistant.widget.authorized_files = vec!["/synthetic/previous-grant".into()];
@@ -370,14 +364,14 @@ mod tests {
     }
     #[test]
     fn nested_begin_and_reload_are_rejected_while_turn_is_taken_for_gui_dispatch() {
-        let mut app = PdfCraftApp::new();
+        let mut app = PdfCraftApp::for_unit_tests();
         app.assistant.remote.enabled = true;
         app.assistant.remote.dispatching = true;
         let error = begin(&mut app, "Nested request".into(), vec![]).unwrap_err();
         assert!(error.contains("Finish or stop"), "{error}");
         assert!(app.assistant.remote.turn.is_none());
         assert!(app.assistant.remote.controller.is_none(), "rejected nested requests must not start a helper");
-        app.ctx = Some(egui::Context::default());
+        app.assistant.ctx = Some(egui::Context::default());
         let error = service_command(&mut app, "ui.assistant.reloadComponent").unwrap_err();
         assert!(error.contains("Finish or stop"), "{error}");
         assert!(!app.assistant.remote.controller.as_ref().unwrap().ready());
@@ -385,7 +379,7 @@ mod tests {
 
     #[test]
     fn self_stop_during_gui_dispatch_sets_deferred_cancellation_without_starting_a_turn() {
-        let mut app = PdfCraftApp::new();
+        let mut app = PdfCraftApp::for_unit_tests();
         app.assistant.remote.dispatching = true;
         app.assistant.widget.busy = true;
         assert!(!app.assistant.remote.stop_requested);
@@ -398,7 +392,7 @@ mod tests {
     }
     #[test]
     fn app_updates_wait_for_taken_shared_turns_but_not_a_failed_helper() {
-        let mut app = PdfCraftApp::new();
+        let mut app = PdfCraftApp::for_unit_tests();
         app.assistant.remote.enabled = true;
         assert!(app.assistant.can_restart_for_update());
         app.assistant.widget.settings.busy = true;
